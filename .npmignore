@@ -1,0 +1,7 @@
+.github/
+nodes/**/*.ts
+credentials/**/*.ts
+tsconfig.json
+.prettierrc.js
+eslint.config.mjs
+gulpfile.js

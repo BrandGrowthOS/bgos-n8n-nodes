@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <circle cx="16" cy="16" r="16" fill="#262624"/>
+  <path d="M7 10C7 8.34315 8.34315 7 10 7H22C23.6569 7 25 8.34315 25 10V18C25 19.6569 23.6569 21 22 21H18L13 25V21H10C8.34315 21 7 19.6569 7 18V10Z" fill="#FFD900"/>
+  <text x="16" y="17.5" text-anchor="middle" font-family="Arial, sans-serif" font-weight="bold" font-size="10" fill="#262624">B</text>
+</svg>
