@@ -360,3 +360,4 @@ export const assistantFields: INodeProperties[] = [
 		description: 'JSON array of { id, displayOrder } objects',
 	},
 ];
+

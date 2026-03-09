@@ -1,150 +1,152 @@
-import type {
-	IDataObject,
-	IHookFunctions,
-	INodeType,
-	INodeTypeDescription,
-	IWebhookFunctions,
-	IWebhookResponseData,
+import {
+  IDataObject,
+  IWebhookFunctions,
+  IHookFunctions,
+  INodeType,
+  INodeTypeDescription,
+  IWebhookResponseData,
+  NodeConnectionTypes,
 } from 'n8n-workflow';
+import fetch from 'node-fetch';
+
+import { getMockEventData } from './stubs';
+import type { BGOSTriggerPayload } from './bgos-backend-event-types';
+
+type BgosCreds = { baseUrl?: string; apiUrl?: string; apiKey?: string };
 
 export class BgosTrigger implements INodeType {
-	description: INodeTypeDescription = {
-		displayName: 'BGOS Trigger',
-		name: 'bgosTrigger',
-		icon: 'file:../../icons/bgos.png',
-		group: ['trigger'],
-		version: 2,
-		subtitle: '={{"assistant " + $parameter["assistantId"]}}',
-		description: 'Starts the workflow when a BGOS assistant receives a message',
-		defaults: {
-			name: 'BGOS-Trigger',
-		},
-		inputs: [],
-		outputs: ['main'],
-		credentials: [
-			{
-				name: 'bgosApi',
-				required: true,
-			},
-		],
-		webhooks: [
-			{
-				name: 'default',
-				httpMethod: 'POST',
-				responseMode: 'lastNode',
-				path: 'bgos-webhook',
-			},
-		],
-		properties: [
-			{
-				displayName: 'Assistant ID',
-				name: 'assistantId',
-				type: 'number',
-				required: true,
-				default: 0,
-				description: 'The BGOS assistant ID to bind this webhook to',
-			},
-			{
-				displayName: 'User ID',
-				name: 'userId',
-				type: 'string',
-				required: true,
-				default: '',
-				description: 'The user ID that owns the assistant',
-			},
-		],
-	};
+  description: INodeTypeDescription = {
+    displayName: 'BGOS Trigger',
+    name: 'bgosTrigger',
+    icon: 'file:../../icons/bgos.png',
+    group: ['trigger'],
+    version: 1,
+    subtitle: '={{$parameter["updates"]}}',
+    description: 'Starts the workflow on a BGOS Assistant update',
+    defaults: { name: 'BGOS Trigger' },
+    inputs: [],
+    outputs: [NodeConnectionTypes.Main],
+    credentials: [{ name: 'bgosApi', required: false }],
+    webhooks: [
+      { name: 'default', httpMethod: 'POST', responseMode: 'onReceived', path: 'webhook' },
+    ],
+    properties: [
+      {
+        displayName: 'Events',
+        name: 'updates',
+        type: 'multiOptions',
+        options: [
+          { name: '*', value: '*', description: 'All events' },
+          { name: 'Message', value: 'message', description: 'Text message event' },
+          { name: 'Edited Message', value: 'edited_message', description: 'Edited text message event' },
+          { name: 'Voice Message', value: 'voice_message', description: 'Voice message event' },
+          { name: 'New Chat', value: 'new_chat', description: 'New chat created' },
+          { name: 'Chat Renamed', value: 'chat_renamed', description: 'Chat title was changed' },
+          { name: 'New Assistant', value: 'new_assistant', description: 'Assistant was created' },
+          { name: 'Voice Started', value: 'voice_started', description: 'Voice session started' },
+          { name: 'Voice Ended', value: 'voice_ended', description: 'Voice session ended' },
+          { name: 'Reply Message', value: 'reply_message', description: 'Reply to an existing message' },
+          { name: 'Message Deleted', value: 'message_deleted', description: 'Message was deleted' },
+          { name: 'Chat Deleted', value: 'chat_deleted', description: 'Chat was deleted' },
+          { name: 'Assistant Updated', value: 'assistant_updated', description: 'Assistant settings were updated' },
+          { name: 'Assistant Deleted', value: 'assistant_deleted', description: 'Assistant was deleted' },
+          { name: 'User Created', value: 'user_created', description: 'User was created' },
+          { name: 'User Updated', value: 'user_updated', description: 'User profile was updated' },
+          { name: 'Button Clicked', value: 'button_clicked', description: 'Interactive button was clicked' },
+        ],
+        default: ['message'],
+        required: true,
+        description: 'Which events to listen for',
+      },
+    ],
+  };
 
-	webhookMethods = {
-		default: {
-			async checkExists(this: IHookFunctions): Promise<boolean> {
-				const credentials = await this.getCredentials('bgosApi');
-				const baseUrl = credentials.baseUrl as string;
-				const assistantId = this.getNodeParameter('assistantId') as number;
-				const userId = this.getNodeParameter('userId') as string;
-				const webhookUrl = this.getNodeWebhookUrl('default');
+  async webhook(this: IWebhookFunctions): Promise<IWebhookResponseData> {
+    const rawBody = this.getBodyData() as IDataObject | undefined;
+    const updates = this.getNodeParameter('updates', 0) as string[];
+    const staticData = this.getWorkflowStaticData('node');
 
-				const response = await this.helpers.httpRequest({
-					method: 'GET',
-					url: `${baseUrl}/api/v1/assistants/${assistantId}/details?userId=${userId}`,
-					headers: { Accept: 'application/json' },
-				});
+    const now = Date.now();
+    const windowMs = 1000;
+    const maxEvents = 10;
+    const history = Array.isArray(staticData.rateHistory) ? (staticData.rateHistory as number[]) : [];
+    const recent = history.filter((ts) => now - ts < windowMs);
+    if (recent.length >= maxEvents) return { workflowData: [] };
+    recent.push(now);
+    staticData.rateHistory = recent;
 
-				return response.webhookUrl === webhookUrl;
-			},
+    let eventData: BGOSTriggerPayload;
+    if (rawBody && (rawBody as IDataObject).event_type) {
+      eventData = rawBody as unknown as BGOSTriggerPayload;
+    } else {
+      eventData = getMockEventData('message') as unknown as BGOSTriggerPayload;
+    }
 
-			async create(this: IHookFunctions): Promise<boolean> {
-				const credentials = await this.getCredentials('bgosApi');
-				const baseUrl = credentials.baseUrl as string;
-				const assistantId = this.getNodeParameter('assistantId') as number;
-				const userId = this.getNodeParameter('userId') as string;
-				const webhookUrl = this.getNodeWebhookUrl('default');
+    const eventType = String(eventData.event_type || '');
+    if (!updates.includes('*') && !updates.includes(eventType)) return { workflowData: [] };
 
-				// GET current assistant to retrieve name (required for update)
-				const assistant = await this.helpers.httpRequest({
-					method: 'GET',
-					url: `${baseUrl}/api/v1/assistants/${assistantId}/details?userId=${userId}`,
-					headers: { Accept: 'application/json' },
-				});
+    return {
+      workflowData: [this.helpers.returnJsonArray([eventData as unknown as IDataObject])],
+    };
+  }
 
-				// PATCH to set webhookUrl
-				await this.helpers.httpRequest({
-					method: 'PATCH',
-					url: `${baseUrl}/api/v1/assistants/${assistantId}`,
-					headers: { 'Content-Type': 'application/json' },
-					body: {
-						userId,
-						name: assistant.name,
-						webhookUrl,
-					},
-				});
+  webhookMethods = {
+    default: {
+      async checkExists(this: IHookFunctions): Promise<boolean> {
+        const staticData = this.getWorkflowStaticData('node');
+        return Boolean(staticData.webhookSubscriptionId);
+      },
 
-				return true;
-			},
+      async create(this: IHookFunctions): Promise<boolean> {
+        const credentials = (await this.getCredentials('bgosApi')) as BgosCreds | undefined;
+        const baseUrl = credentials?.baseUrl ?? credentials?.apiUrl;
+        const apiKey = credentials?.apiKey;
+        if (!baseUrl || !apiKey) return true;
 
-			async delete(this: IHookFunctions): Promise<boolean> {
-				const credentials = await this.getCredentials('bgosApi');
-				const baseUrl = credentials.baseUrl as string;
-				const assistantId = this.getNodeParameter('assistantId') as number;
-				const userId = this.getNodeParameter('userId') as string;
+        const url = `${String(baseUrl).replace(/\/$/, '')}/api/v1/webhooks`;
+        const webhookUrl = this.getNodeWebhookUrl('default');
+        const updates = this.getNodeParameter('updates', 0) as string[];
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey },
+          body: JSON.stringify({ webhookUrl, eventTypes: updates?.length ? updates : ['*'] }),
+        });
+        if (!response.ok) {
+          throw new Error(`Failed to register BGOS webhook: ${response.status} ${response.statusText} - ${await response.text()}`);
+        }
+        const data = (await response.json()) as { id?: number | string };
+        if (data?.id != null) {
+          const staticData = this.getWorkflowStaticData('node');
+          staticData.webhookSubscriptionId = String(data.id);
+        }
+        return true;
+      },
 
-				// GET current assistant to retrieve name
-				const assistant = await this.helpers.httpRequest({
-					method: 'GET',
-					url: `${baseUrl}/api/v1/assistants/${assistantId}/details?userId=${userId}`,
-					headers: { Accept: 'application/json' },
-				});
+      async delete(this: IHookFunctions): Promise<boolean> {
+        const staticData = this.getWorkflowStaticData('node');
+        const subscriptionId = staticData.webhookSubscriptionId as string | undefined;
+        const credentials = (await this.getCredentials('bgosApi')) as BgosCreds | undefined;
+        const baseUrl = credentials?.baseUrl ?? credentials?.apiUrl;
+        const apiKey = credentials?.apiKey;
+        if (!subscriptionId || !baseUrl || !apiKey) return true;
 
-				// PATCH to clear webhookUrl
-				await this.helpers.httpRequest({
-					method: 'PATCH',
-					url: `${baseUrl}/api/v1/assistants/${assistantId}`,
-					headers: { 'Content-Type': 'application/json' },
-					body: {
-						userId,
-						name: assistant.name,
-						webhookUrl: '',
-					},
-				});
-
-				return true;
-			},
-		},
-	};
-
-	async webhook(this: IWebhookFunctions): Promise<IWebhookResponseData> {
-		const body = this.getBodyData() as IDataObject;
-
-		// SendMessageService sends the raw MessageWrapperDto — default event_type to 'message'
-		const eventType = (body.event_type as string) || 'message';
-
-		return {
-			workflowData: [
-				this.helpers.returnJsonArray({
-					...body,
-					event_type: eventType,
-				}),
-			],
-		};
-	}
+        const url = `${String(baseUrl).replace(/\/$/, '')}/api/v1/webhooks/${subscriptionId}`;
+        try {
+          const response = await fetch(url, {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey },
+          });
+          if (!response.ok) {
+            // eslint-disable-next-line no-console
+            console.error(`Failed to delete BGOS webhook ${subscriptionId}: ${response.status} ${response.statusText}`);
+          }
+        } catch (error) {
+          // eslint-disable-next-line no-console
+          console.error(`Error deleting BGOS webhook ${subscriptionId}:`, error);
+        }
+        delete staticData.webhookSubscriptionId;
+        return true;
+      },
+    },
+  };
 }
