@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-bgos",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "n8n community nodes for BGOS (Brand Growth OS) - AI assistant chat platform",
   "keywords": ["n8n-community-node-package", "n8n", "bgos", "chat", "assistant", "ai"],
   "license": "MIT",
@@ -38,10 +38,18 @@
     ],
     "nodes": [
       "dist/nodes/Bgos/Bgos.node.js",
-      "dist/nodes/BgosTrigger/BgosTrigger.node.js"
+      "dist/nodes/BgosTrigger/BgosTrigger.node.js",
+      "dist/nodes/BGOSAction/BGOSAction.node.js"
     ]
   },
+  "dependencies": {
+    "bottleneck": "^2.19.5",
+    "form-data": "^4.0.0",
+    "http-status-codes": "^2.3.0",
+    "node-fetch": "^3.3.2"
+  },
   "devDependencies": {
+    "@types/node": "^20.0.0",
     "@typescript-eslint/parser": "~7.18.0",
     "eslint": "~8.56.0",
     "eslint-plugin-n8n-nodes-base": "~1.16.2",
