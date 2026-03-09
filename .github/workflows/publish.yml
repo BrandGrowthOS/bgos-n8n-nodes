@@ -12,9 +12,6 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    env:
-      # Make the npm token available to all steps in this job
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
     permissions:
       contents: read
       id-token: write
@@ -37,15 +34,11 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-        
-      - name: Check token presence
-        run: |
-          if [ -n "${NODE_AUTH_TOKEN}" ]; then
-            echo "NODE_AUTH_TOKEN is set"
-          else
-            echo "NODE_AUTH_TOKEN is NOT set"
-            exit 1
-          fi
+
+      - name: Configure npm auth
+        run: echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > ~/.npmrc
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Build
         run: pnpm build
