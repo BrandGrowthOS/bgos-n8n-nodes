@@ -1,0 +1,42 @@
+# Publish n8n community node to npm (with provenance; required for n8n from May 2026)
+# - Add NPM_TOKEN secret (Automation type) in repo Settings > Secrets and variables > Actions
+# - On "Run workflow": bump version in package.json, commit & push, then run
+# - On release: create a release (with tag e.g. v0.3.1); this checks out that tag and publishes
+name: Publish to npm
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # On release, publish from the tag so package.json version matches the release
+          ref: ${{ github.event.release.tag_name || github.ref }}
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Publish to npm (with provenance)
+        run: pnpm publish --no-git-checks --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
