@@ -34,6 +34,15 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+        
+      - name: Check token presence
+        run: |
+          if [ -n "${NODE_AUTH_TOKEN}" ]; then
+            echo "NODE_AUTH_TOKEN is set"
+          else
+            echo "NODE_AUTH_TOKEN is NOT set"
+            exit 1
+          fi
 
       - name: Build
         run: pnpm build
