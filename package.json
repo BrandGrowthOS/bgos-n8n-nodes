@@ -1,11 +1,12 @@
 {
   "name": "n8n-nodes-bgos",
-  "version": "0.3.0",
+  "version": "1.0.3",
   "description": "n8n community nodes for BGOS (Brand Growth OS) - AI assistant chat platform",
   "keywords": ["n8n-community-node-package", "n8n", "bgos", "chat", "assistant", "ai"],
   "license": "MIT",
   "homepage": "https://github.com/BrandGrowthOS/bgos-n8n-nodes",
   "author": {
+    "email": "alinur.dzjeenbekov@plus8soft.com",
     "name": "BGOS Team",
     "url": "https://github.com/BrandGrowthOS"
   },
@@ -26,6 +27,7 @@
     "format": "prettier nodes credentials --write",
     "lint": "ESLINT_USE_FLAT_CONFIG=true eslint -c eslint.config.cjs .",
     "lintfix": "ESLINT_USE_FLAT_CONFIG=true eslint -c eslint.config.cjs . --fix",
+    "prepack": "pnpm build",
     "prepublishOnly": "pnpm build"
   },
   "files": [
@@ -39,17 +41,12 @@
       "dist/credentials/BgosApi.credentials.js"
     ],
     "nodes": [
-      "dist/nodes/Bgos/Bgos.node.js",
       "dist/nodes/BgosTrigger/BgosTrigger.node.js",
+      "dist/nodes/Bgos/Bgos.node.js",
       "dist/nodes/BGOSAction/BGOSAction.node.js"
     ]
   },
-  "dependencies": {
-    "bottleneck": "^2.19.5",
-    "form-data": "^4.0.0",
-    "http-status-codes": "^2.3.0",
-    "node-fetch": "^3.3.2"
-  },
+  "dependencies": {},
   "devDependencies": {
     "@types/node": "^20.0.0",
     "@typescript-eslint/parser": "~7.18.0",

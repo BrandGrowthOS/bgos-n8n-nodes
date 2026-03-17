@@ -9,13 +9,14 @@ export class BgosApi implements ICredentialType {
 	name = 'bgosApi';
 	displayName = 'BGOS API';
 	documentationUrl = '';
+	icon = 'file:bgos.svg' as const;
 
 	properties: INodeProperties[] = [
 		{
 			displayName: 'Base URL',
 			name: 'baseUrl',
 			type: 'string',
-			default: 'http://localhost:8080',
+			default: 'https://api.brandgrowthos.ai',
 			required: true,
 			description: 'The base URL of your BGOS backend',
 		},
@@ -25,7 +26,8 @@ export class BgosApi implements ICredentialType {
 			type: 'string',
 			typeOptions: { password: true },
 			default: '',
-			description: 'API key for authentication (optional, for future use)',
+			required: true,
+			description: 'Your BGOS API key. Find it by calling POST /api/v1/users — the apiKey field in the response.',
 		},
 	];
 
@@ -33,7 +35,7 @@ export class BgosApi implements ICredentialType {
 		type: 'generic',
 		properties: {
 			headers: {
-				Authorization: '={{"Bearer " + $credentials.apiKey}}',
+				'X-API-Key': '={{$credentials.apiKey}}',
 			},
 		},
 	};

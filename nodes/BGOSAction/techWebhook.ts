@@ -1,7 +1,4 @@
-/**
- * HTTP calls to BGOS backend REST API (api/v1/assistants, chats, messages).
- */
-import fetch from 'node-fetch';
+import type { IExecuteFunctions } from 'n8n-workflow';
 
 export interface BgosApiOptions {
   baseUrl: string;
@@ -10,80 +7,95 @@ export interface BgosApiOptions {
 
 function buildHeaders(apiKey?: string): Record<string, string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
-  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  if (apiKey) headers['X-API-Key'] = apiKey;
   return headers;
 }
 
 export async function createAssistant(
+  this: IExecuteFunctions,
   options: BgosApiOptions,
   userId: string,
   assistantData: Record<string, unknown>,
 ): Promise<unknown> {
   const url = `${options.baseUrl.replace(/\/$/, '')}/api/v1/assistants`;
-  const response = await fetch(url, {
+  return this.helpers.httpRequest({
     method: 'POST',
+    url,
     headers: buildHeaders(options.apiKey),
-    body: JSON.stringify({ userId, ...assistantData }),
+    body: { userId, ...assistantData },
+    json: true,
   });
-  if (!response.ok) throw new Error(`Failed to create assistant: ${response.status} ${response.statusText} - ${await response.text()}`);
-  return response.json();
 }
 
 export async function updateAssistant(
+  this: IExecuteFunctions,
   options: BgosApiOptions,
   userId: string,
   assistantId: string | number,
   assistantData: Record<string, unknown>,
 ): Promise<unknown> {
   const url = `${options.baseUrl.replace(/\/$/, '')}/api/v1/assistants/${assistantId}`;
-  const response = await fetch(url, {
+  return this.helpers.httpRequest({
     method: 'PATCH',
+    url,
     headers: buildHeaders(options.apiKey),
-    body: JSON.stringify({ userId, ...assistantData }),
+    body: { userId, ...assistantData },
+    json: true,
   });
-  if (!response.ok) throw new Error(`Failed to update assistant: ${response.status} ${response.statusText} - ${await response.text()}`);
-  return response.json();
 }
 
 export async function deleteAssistant(
+  this: IExecuteFunctions,
   options: BgosApiOptions,
   _userId: string,
   assistantId: string | number,
 ): Promise<{ success: boolean }> {
   const url = `${options.baseUrl.replace(/\/$/, '')}/api/v1/assistants/${assistantId}`;
-  const response = await fetch(url, { method: 'DELETE', headers: buildHeaders(options.apiKey) });
-  if (!response.ok) throw new Error(`Failed to delete assistant: ${response.status} ${response.statusText} - ${await response.text()}`);
+  await this.helpers.httpRequest({
+    method: 'DELETE',
+    url,
+    headers: buildHeaders(options.apiKey),
+    json: false,
+  });
   return { success: true };
 }
 
 export async function renameChat(
+  this: IExecuteFunctions,
   options: BgosApiOptions,
   userId: string,
   chatId: string | number,
   newTitle: string,
 ): Promise<{ success: boolean }> {
   const url = `${options.baseUrl.replace(/\/$/, '')}/api/v1/chats/${chatId}/title`;
-  const response = await fetch(url, {
+  await this.helpers.httpRequest({
     method: 'PATCH',
+    url,
     headers: buildHeaders(options.apiKey),
-    body: JSON.stringify({ userId, title: newTitle }),
+    body: { userId, title: newTitle },
+    json: true,
   });
-  if (!response.ok) throw new Error(`Failed to rename chat: ${response.status} ${response.statusText} - ${await response.text()}`);
   return { success: true };
 }
 
 export async function deleteChat(
+  this: IExecuteFunctions,
   options: BgosApiOptions,
   _userId: string,
   chatId: string | number,
 ): Promise<{ success: boolean }> {
   const url = `${options.baseUrl.replace(/\/$/, '')}/api/v1/chats/${chatId}`;
-  const response = await fetch(url, { method: 'DELETE', headers: buildHeaders(options.apiKey) });
-  if (!response.ok) throw new Error(`Failed to delete chat: ${response.status} ${response.statusText} - ${await response.text()}`);
+  await this.helpers.httpRequest({
+    method: 'DELETE',
+    url,
+    headers: buildHeaders(options.apiKey),
+    json: false,
+  });
   return { success: true };
 }
 
 export async function saveChatHistory(
+  this: IExecuteFunctions,
   options: BgosApiOptions,
   _userId: string,
   messages: unknown[],
@@ -95,16 +107,17 @@ export async function saveChatHistory(
     text: (m.text ?? (m.message as Record<string, unknown>)?.text ?? '') as string,
     sentDate: (m.sentDate ?? m.sent_date ?? (m.message as Record<string, unknown>)?.sentDate ?? m.timestamp ?? new Date().toISOString()) as string,
   }));
-  const response = await fetch(url, {
+  return this.helpers.httpRequest({
     method: 'POST',
+    url,
     headers: buildHeaders(options.apiKey),
-    body: JSON.stringify(dtos),
+    body: dtos,
+    json: true,
   });
-  if (!response.ok) throw new Error(`Failed to save chat history: ${response.status} ${response.statusText} - ${await response.text()}`);
-  return response.json();
 }
 
 export async function sendMessageToBackend(
+  this: IExecuteFunctions,
   options: BgosApiOptions,
   payload: {
     assistantId: string | number;
@@ -127,7 +140,7 @@ export async function sendMessageToBackend(
 ): Promise<unknown> {
   const url = `${options.baseUrl.replace(/\/$/, '')}/api/v1/send-message`;
   const body = {
-    assistantId: String(payload.assistantId),
+    assistantId: Number(payload.assistantId),
     chatId: Number(payload.chatId),
     sender: payload.sender ?? 'assistant',
     text: payload.text ?? null,
@@ -144,31 +157,54 @@ export async function sendMessageToBackend(
     options: payload.options ?? [],
     files: payload.files ?? [],
   };
-  const response = await fetch(url, {
+  return this.helpers.httpRequest({
     method: 'POST',
+    url,
     headers: buildHeaders(options.apiKey),
-    body: JSON.stringify(body),
+    body,
+    json: true,
   });
-  if (!response.ok) throw new Error(`Failed to send message to BGOS backend: ${response.status} ${response.statusText} - ${await response.text()}`);
-  return response.json();
+}
+
+/**
+ * Push a real-time event to the BGOS frontend via the public /webhook/{eventType} endpoint.
+ * No API key required — these endpoints are public. The user_id in the payload
+ * determines which WebSocket client receives the event.
+ */
+export async function pushEventToFrontend(
+  this: IExecuteFunctions,
+  baseUrl: string,
+  eventType: string,
+  payload: Record<string, unknown>,
+): Promise<unknown> {
+  const url = `${baseUrl.replace(/\/$/, '')}/webhook/${eventType}`;
+  return this.helpers.httpRequest({
+    method: 'POST',
+    url,
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: payload,
+    json: true,
+  });
 }
 
 export async function reportCallbackResult(
+  this: IExecuteFunctions,
   options: BgosApiOptions,
   payload: { messageId: number | string; optionId: number | string; userId: string; success: boolean; error?: string },
 ): Promise<{ success: boolean }> {
   const url = `${options.baseUrl.replace(/\/$/, '')}/api/v1/messages/callback-result`;
-  const response = await fetch(url, {
+  const body = {
+    messageId: Number(payload.messageId),
+    optionId: Number(payload.optionId),
+    userId: payload.userId,
+    success: payload.success,
+    error: payload.error,
+  };
+  return this.helpers.httpRequest({
     method: 'POST',
+    url,
     headers: buildHeaders(options.apiKey),
-    body: JSON.stringify({
-      messageId: Number(payload.messageId),
-      optionId: Number(payload.optionId),
-      userId: payload.userId,
-      success: payload.success,
-      error: payload.error,
-    }),
-  });
-  if (!response.ok) throw new Error(`Failed to report callback result: ${response.status} ${response.statusText} - ${await response.text()}`);
-  return response.json() as Promise<{ success: boolean }>;
+    body,
+    json: true,
+  }) as Promise<{ success: boolean }>;
 }

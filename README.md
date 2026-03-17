@@ -31,7 +31,7 @@ Starts workflows when BGOS events occur. Supports 16 event types:
 
 Configure with your BGOS backend URL and optional API key:
 
-- **Base URL**: Your BGOS backend URL (default: `http://localhost:8080`)
+- **Base URL**: Your BGOS backend URL (default: `https://api.brandgrowthos.ai`)
 - **API Key**: Optional, for future authentication support
 
 ## Setup
@@ -46,10 +46,10 @@ FORWARDER_WEBHOOK_URL=https://your-n8n-instance.com/webhook/bgos-webhook
 
 ### In n8n
 
-1. Install the package: `pnpm install n8n-nodes-bgos`
-2. Configure BGOS API credentials with your backend URL
-3. Use the BGOS Trigger node to receive events
-4. Use the BGOS node to perform actions
+1. Install the package: `pnpm install n8n-nodes-bgos` (or add it in **Settings → Community nodes**).
+2. **Finding the trigger:** Click **+** (Add node), search for **"BGOS Trigger"** and pick the one with the cube icon (community node). You can use it as the workflow trigger or add it from the canvas.
+3. Configure **BGOS API** credentials (from the node’s credential dropdown) with your backend Base URL.
+4. Use the **BGOS Trigger** node to receive events and the **BGOS** node to perform actions.
 
 ## Development
 

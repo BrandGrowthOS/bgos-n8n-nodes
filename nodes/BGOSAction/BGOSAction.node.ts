@@ -15,7 +15,7 @@ export class BGOSAction implements INodeType {
   description: INodeTypeDescription = {
     displayName: 'BGOS Action',
     name: 'bgosAction',
-    icon: 'file:../../icons/bgos.png',
+    icon: 'file:bgos.svg',
     group: ['transform'],
     version: 1,
     subtitle: '={{$parameter["operation"]}}',
@@ -30,6 +30,7 @@ export class BGOSAction implements INodeType {
         displayOptions: {
           show: {
             operation: [
+              'pushEventToFrontend',
               'sendMessageBackend',
               'reportCallbackResult',
               'createAssistant',
@@ -50,6 +51,7 @@ export class BGOSAction implements INodeType {
         type: 'options',
         noDataExpression: true,
         options: [
+          { name: 'Push Event to Frontend', value: 'pushEventToFrontend', description: 'Push a real-time event to the BGOS frontend via WebSocket (POST /webhook/{event_type}) — no auth required' },
           { name: 'Send Message to Agent', value: 'sendMessage', description: 'Send message event to Agent webhook (Ava)' },
           { name: 'Send Message to BGOS', value: 'sendMessageBackend', description: 'Send message to BGOS backend API (POST /api/v1/send-message)' },
           { name: 'Send Voice Message to BGOS', value: 'sendVoiceMessageBackend', description: 'Send voice message to BGOS backend API' },
@@ -67,6 +69,29 @@ export class BGOSAction implements INodeType {
         default: 'sendMessage',
         required: true,
         description: 'Select operation to perform',
+      },
+      {
+        displayName: 'Event Type',
+        name: 'pushEventType',
+        type: 'options',
+        options: [
+          { name: 'message', value: 'message' },
+          { name: 'edited_message', value: 'edited_message' },
+          { name: 'voice_message', value: 'voice_message' },
+          { name: 'new_chat', value: 'new_chat' },
+          { name: 'chat_renamed', value: 'chat_renamed' },
+          { name: 'new_assistant', value: 'new_assistant' },
+          { name: 'voice_started', value: 'voice_started' },
+          { name: 'voice_ended', value: 'voice_ended' },
+          { name: 'reply_message', value: 'reply_message' },
+          { name: 'button_clicked', value: 'button_clicked' },
+          { name: 'message_deleted', value: 'message_deleted' },
+          { name: 'chat_deleted', value: 'chat_deleted' },
+        ],
+        default: 'message',
+        required: true,
+        description: 'Which /webhook/{type} endpoint to call. Overrides event_type from input if set.',
+        displayOptions: { show: { operation: ['pushEventToFrontend'] } },
       },
       {
         displayName: 'Assistant Webhook URL',
@@ -126,9 +151,12 @@ export class BGOSAction implements INodeType {
           apiKey: creds?.apiKey ?? '',
           callbackSuccess: Boolean(this.getNodeParameter('callbackSuccess', i, true)),
           callbackError: String(this.getNodeParameter('callbackError', i, '') ?? ''),
+          pushEventType: operation === 'pushEventToFrontend'
+            ? String(this.getNodeParameter('pushEventType', i, 'message') ?? 'message')
+            : '',
         };
 
-        const result = await handleEventByType(eventType, eventData, nodeParams);
+        const result = await handleEventByType.call(this, eventType, eventData, nodeParams);
         returnData.push({
           json: {
             ...(items[i].json as Record<string, unknown>),

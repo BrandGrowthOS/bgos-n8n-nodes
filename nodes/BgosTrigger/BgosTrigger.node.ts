@@ -7,18 +7,39 @@ import {
   IWebhookResponseData,
   NodeConnectionTypes,
 } from 'n8n-workflow';
-import fetch from 'node-fetch';
 
 import { getMockEventData } from './stubs';
 import type { BGOSTriggerPayload } from './bgos-backend-event-types';
 
 type BgosCreds = { baseUrl?: string; apiUrl?: string; apiKey?: string };
 
+const RATE_WINDOW_MS = 1000;
+const RATE_MAX_EVENTS = 10;
+const GLOBAL_KEY = '__bgosRateLimiter';
+
+function getRateLimiterMap(): Map<string, number[]> {
+  if (!(global as Record<string, unknown>)[GLOBAL_KEY]) {
+    (global as Record<string, unknown>)[GLOBAL_KEY] = new Map<string, number[]>();
+  }
+  return (global as Record<string, unknown>)[GLOBAL_KEY] as Map<string, number[]>;
+}
+
+function isRateLimited(workflowId: string): boolean {
+  const map = getRateLimiterMap();
+  const now = Date.now();
+  const history = map.get(workflowId) ?? [];
+  const recent = history.filter((ts) => now - ts < RATE_WINDOW_MS);
+  if (recent.length >= RATE_MAX_EVENTS) return true;
+  recent.push(now);
+  map.set(workflowId, recent);
+  return false;
+}
+
 export class BgosTrigger implements INodeType {
   description: INodeTypeDescription = {
     displayName: 'BGOS Trigger',
     name: 'bgosTrigger',
-    icon: 'file:../../icons/bgos.png',
+    icon: 'file:bgos.svg',
     group: ['trigger'],
     version: 1,
     subtitle: '={{$parameter["updates"]}}',
@@ -27,6 +48,7 @@ export class BgosTrigger implements INodeType {
     inputs: [],
     outputs: [NodeConnectionTypes.Main],
     credentials: [{ name: 'bgosApi', required: false }],
+    triggerPanel: true,
     webhooks: [
       { name: 'default', httpMethod: 'POST', responseMode: 'onReceived', path: 'webhook' },
     ],
@@ -64,16 +86,9 @@ export class BgosTrigger implements INodeType {
   async webhook(this: IWebhookFunctions): Promise<IWebhookResponseData> {
     const rawBody = this.getBodyData() as IDataObject | undefined;
     const updates = this.getNodeParameter('updates', 0) as string[];
-    const staticData = this.getWorkflowStaticData('node');
+    const workflowId = String(this.getWorkflow().id ?? 'default');
 
-    const now = Date.now();
-    const windowMs = 1000;
-    const maxEvents = 10;
-    const history = Array.isArray(staticData.rateHistory) ? (staticData.rateHistory as number[]) : [];
-    const recent = history.filter((ts) => now - ts < windowMs);
-    if (recent.length >= maxEvents) return { workflowData: [] };
-    recent.push(now);
-    staticData.rateHistory = recent;
+    if (isRateLimited(workflowId)) return { workflowData: [] };
 
     let eventData: BGOSTriggerPayload;
     if (rawBody && (rawBody as IDataObject).event_type) {
@@ -106,15 +121,14 @@ export class BgosTrigger implements INodeType {
         const url = `${String(baseUrl).replace(/\/$/, '')}/api/v1/webhooks`;
         const webhookUrl = this.getNodeWebhookUrl('default');
         const updates = this.getNodeParameter('updates', 0) as string[];
-        const response = await fetch(url, {
+
+        const data = (await this.helpers.httpRequest({
           method: 'POST',
+          url,
           headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey },
-          body: JSON.stringify({ webhookUrl, eventTypes: updates?.length ? updates : ['*'] }),
-        });
-        if (!response.ok) {
-          throw new Error(`Failed to register BGOS webhook: ${response.status} ${response.statusText} - ${await response.text()}`);
-        }
-        const data = (await response.json()) as { id?: number | string };
+          body: { webhookUrl, eventTypes: updates?.length ? updates : ['*'] },
+          json: true,
+        })) as { id?: number | string };
         if (data?.id != null) {
           const staticData = this.getWorkflowStaticData('node');
           staticData.webhookSubscriptionId = String(data.id);
@@ -132,17 +146,14 @@ export class BgosTrigger implements INodeType {
 
         const url = `${String(baseUrl).replace(/\/$/, '')}/api/v1/webhooks/${subscriptionId}`;
         try {
-          const response = await fetch(url, {
+          await this.helpers.httpRequest({
             method: 'DELETE',
+            url,
             headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey },
+            json: false,
           });
-          if (!response.ok) {
-            // eslint-disable-next-line no-console
-            console.error(`Failed to delete BGOS webhook ${subscriptionId}: ${response.status} ${response.statusText}`);
-          }
         } catch (error) {
-          // eslint-disable-next-line no-console
-          console.error(`Error deleting BGOS webhook ${subscriptionId}:`, error);
+          // Best-effort cleanup; ignore errors when deleting remote webhook
         }
         delete staticData.webhookSubscriptionId;
         return true;

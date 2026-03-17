@@ -1,0 +1,16 @@
+{
+	"node": "n8n-nodes-bgos.bgosAction",
+	"nodeVersion": "1.0",
+	"codexVersion": "1.0",
+	"categories": ["Communication"],
+	"subcategories": {
+		"Communication": ["Action"]
+	},
+	"resources": {
+		"primaryDocumentation": [
+			{
+				"url": ""
+			}
+		]
+	}
+}

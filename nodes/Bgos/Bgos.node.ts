@@ -2,6 +2,7 @@ import type {
 	INodeType,
 	INodeTypeDescription,
 } from 'n8n-workflow';
+import { NodeConnectionTypes } from 'n8n-workflow';
 
 import { messageOperations, messageFields } from './resources/message';
 import { chatOperations, chatFields } from './resources/chat';
@@ -13,7 +14,7 @@ export class Bgos implements INodeType {
 	description: INodeTypeDescription = {
 		displayName: 'BGOS',
 		name: 'bgos',
-		icon: 'file:../../icons/bgos.png',
+		icon: 'file:bgos.svg',
 		group: ['transform'],
 		version: 1,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
@@ -21,8 +22,8 @@ export class Bgos implements INodeType {
 		defaults: {
 			name: 'BGOS',
 		},
-		inputs: ['main'],
-		outputs: ['main'],
+		inputs: [NodeConnectionTypes.Main],
+		outputs: [NodeConnectionTypes.Main],
 		credentials: [
 			{
 				name: 'bgosApi',
