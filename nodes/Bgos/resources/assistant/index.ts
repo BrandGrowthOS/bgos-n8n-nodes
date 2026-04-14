@@ -24,18 +24,18 @@ export const assistantOperations: INodeProperties[] = [
 				},
 				action: 'Create an assistant',
 			},
-			{
-				name: 'Get Assistant',
-				value: 'getAssistant',
-				description: 'Get an assistant by ID',
-				routing: {
-					request: {
-						method: 'GET',
-						url: '=/api/v1/assistants/{{$parameter.assistantId}}/details',
-					},
+		{
+			name: 'Get Assistant',
+			value: 'getAssistant',
+			description: 'Get an assistant by ID',
+			routing: {
+				request: {
+					method: 'GET',
+					url: '=/api/v1/assistants/{{$parameter.assistantId}}',
 				},
-				action: 'Get an assistant',
 			},
+			action: 'Get an assistant',
+		},
 			{
 				name: 'Update Assistant',
 				value: 'updateAssistant',
@@ -212,45 +212,6 @@ export const assistantFields: INodeProperties[] = [
 	},
 	// --- updateAssistant fields ---
 	{
-		displayName: 'Name',
-		name: 'name',
-		type: 'string',
-		required: true,
-		default: '',
-		displayOptions: {
-			show: {
-				resource: ['assistant'],
-				operation: ['updateAssistant'],
-			},
-		},
-		routing: {
-			send: {
-				type: 'body',
-				property: 'name',
-			},
-		},
-		description: 'The assistant name',
-	},
-	{
-		// Hidden - sends userId to body for updateAssistant
-		displayName: 'Update Assistant User ID Body',
-		name: 'updateAssistantUserIdBody',
-		type: 'hidden',
-		default: '={{$parameter.userId}}',
-		displayOptions: {
-			show: {
-				resource: ['assistant'],
-				operation: ['updateAssistant'],
-			},
-		},
-		routing: {
-			send: {
-				type: 'body',
-				property: 'userId',
-			},
-		},
-	},
-	{
 		displayName: 'Update Fields',
 		name: 'updateFields',
 		type: 'collection',
@@ -262,7 +223,16 @@ export const assistantFields: INodeProperties[] = [
 				operation: ['updateAssistant'],
 			},
 		},
+		description: 'Fields to update. At least one field must be provided.',
 		options: [
+			{
+				displayName: 'Name',
+				name: 'name',
+				type: 'string',
+				default: '',
+				routing: { send: { type: 'body', property: 'name' } },
+				description: 'New assistant name',
+			},
 			{
 				displayName: 'Avatar URL',
 				name: 'avatarUrl',
@@ -299,6 +269,25 @@ export const assistantFields: INodeProperties[] = [
 				routing: { send: { type: 'body', property: 's2sToken' } },
 			},
 		],
+	},
+	{
+		// Hidden - sends userId to body for updateAssistant
+		displayName: 'Update Assistant User ID Body',
+		name: 'updateAssistantUserIdBody',
+		type: 'hidden',
+		default: '={{$parameter.userId}}',
+		displayOptions: {
+			show: {
+				resource: ['assistant'],
+				operation: ['updateAssistant'],
+			},
+		},
+		routing: {
+			send: {
+				type: 'body',
+				property: 'userId',
+			},
+		},
 	},
 	// --- getAssistant query param ---
 	{

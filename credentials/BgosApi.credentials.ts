@@ -29,6 +29,15 @@ export class BgosApi implements ICredentialType {
 			required: true,
 			description: 'Your BGOS API key. Find it by calling POST /api/v1/users — the apiKey field in the response.',
 		},
+		{
+			displayName: 'Webhook Secret',
+			name: 'webhookSecret',
+			type: 'string',
+			typeOptions: { password: true },
+			default: '',
+			required: false,
+			description: 'Optional HMAC-SHA256 secret for validating inbound webhook signatures (X-BGOS-Signature header).',
+		},
 	];
 
 	authenticate: IAuthenticateGeneric = {

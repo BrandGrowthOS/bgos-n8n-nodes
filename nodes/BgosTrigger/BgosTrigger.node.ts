@@ -8,7 +8,6 @@ import {
   NodeConnectionTypes,
 } from 'n8n-workflow';
 
-import { getMockEventData } from './stubs';
 import type { BGOSTriggerPayload } from './bgos-backend-event-types';
 
 type BgosCreds = { baseUrl?: string; apiUrl?: string; apiKey?: string };
@@ -50,9 +49,36 @@ export class BgosTrigger implements INodeType {
     credentials: [{ name: 'bgosApi', required: false }],
     triggerPanel: true,
     webhooks: [
-      { name: 'default', httpMethod: 'POST', responseMode: 'onReceived', path: 'webhook' },
+      {
+        name: 'default',
+        httpMethod: 'POST',
+        responseMode: '={{$parameter["responseMode"]}}',
+        path: 'webhook',
+      },
     ],
     properties: [
+      {
+        displayName: 'Response Mode',
+        name: 'responseMode',
+        type: 'options',
+        default: 'onReceived',
+        options: [
+          {
+            name: 'Async (Acknowledge Immediately)',
+            value: 'onReceived',
+            description:
+              'n8n responds instantly with HTTP 200. Use a BGOS Action node with "Push Event to Frontend" at the end of the workflow to send the assistant reply back.',
+          },
+          {
+            name: 'Sync (Respond to Webhook)',
+            value: 'responseNode',
+            description:
+              'n8n waits for a "Respond to Webhook" node. The response body is sent directly back to BGOS as the assistant reply. Requires assistant webhookUrl to be set.',
+          },
+        ],
+        description:
+          'How n8n responds to the incoming webhook call from BGOS',
+      },
       {
         displayName: 'Events',
         name: 'updates',
@@ -80,6 +106,40 @@ export class BgosTrigger implements INodeType {
         required: true,
         description: 'Which events to listen for',
       },
+      {
+        displayName: 'Additional Filters',
+        name: 'additionalFilters',
+        type: 'collection',
+        placeholder: 'Add Filter',
+        default: {},
+        description: 'Restrict which events trigger this workflow',
+        options: [
+          {
+            displayName: 'Restrict to User IDs',
+            name: 'restrictToUserIds',
+            type: 'string',
+            default: '',
+            description: 'Comma-separated user IDs. Only events from these users will trigger the workflow.',
+            placeholder: 'user_abc,user_def',
+          },
+          {
+            displayName: 'Restrict to Assistant IDs',
+            name: 'restrictToAssistantIds',
+            type: 'string',
+            default: '',
+            description: 'Comma-separated assistant IDs. Only events for these assistants will trigger.',
+            placeholder: '1,2,3',
+          },
+          {
+            displayName: 'Restrict to Chat IDs',
+            name: 'restrictToChatIds',
+            type: 'string',
+            default: '',
+            description: 'Comma-separated chat IDs. Only events in these chats will trigger.',
+            placeholder: '10,20,30',
+          },
+        ],
+      },
     ],
   };
 
@@ -90,15 +150,56 @@ export class BgosTrigger implements INodeType {
 
     if (isRateLimited(workflowId)) return { workflowData: [] };
 
-    let eventData: BGOSTriggerPayload;
-    if (rawBody && (rawBody as IDataObject).event_type) {
-      eventData = rawBody as unknown as BGOSTriggerPayload;
-    } else {
-      eventData = getMockEventData('message') as unknown as BGOSTriggerPayload;
+    if (!rawBody) {
+      return { workflowData: [] };
     }
+
+    // If event_type is missing, auto-detect from body shape so that legacy
+    // payloads (e.g. sent before the backend enrichment fix) still pass through.
+    if (!(rawBody as IDataObject).event_type) {
+      const body = rawBody as IDataObject;
+      if (body.chat_id != null || body.chatId != null) {
+        // Looks like a message/voice payload — detect subtype.
+        (rawBody as IDataObject).event_type =
+          body.isAudioMessage ? 'voice_message' : 'message';
+        // Normalise camelCase → snake_case so filters work regardless of format.
+        if (body.chat_id == null) (rawBody as IDataObject).chat_id = body.chatId;
+        if (body.user_id == null) (rawBody as IDataObject).user_id = body.userId;
+        if ((rawBody as IDataObject).assistant_id == null) {
+          (rawBody as IDataObject).assistant_id = body.assistantId;
+        }
+      } else {
+        return { workflowData: [] };
+      }
+    }
+    const eventData = rawBody as unknown as BGOSTriggerPayload;
 
     const eventType = String(eventData.event_type || '');
     if (!updates.includes('*') && !updates.includes(eventType)) return { workflowData: [] };
+
+    // Apply additional filters (restrictToUserIds, restrictToAssistantIds, restrictToChatIds)
+    const filters = this.getNodeParameter('additionalFilters', 0, {}) as Record<string, string>;
+    const body = rawBody as IDataObject;
+
+    if (filters.restrictToUserIds?.trim()) {
+      const allowed = filters.restrictToUserIds.split(',').map((s) => s.trim()).filter(Boolean);
+      const userId = String(body.user_id ?? body.userId ?? '');
+      if (allowed.length && !allowed.includes(userId)) return { workflowData: [] };
+    }
+
+    if (filters.restrictToAssistantIds?.trim()) {
+      const allowed = filters.restrictToAssistantIds.split(',').map((s) => s.trim()).filter(Boolean);
+      const assistant = body.assistant as IDataObject | undefined;
+      const assistantId = String(body.assistant_id ?? assistant?.id ?? '');
+      if (allowed.length && !allowed.includes(assistantId)) return { workflowData: [] };
+    }
+
+    if (filters.restrictToChatIds?.trim()) {
+      const allowed = filters.restrictToChatIds.split(',').map((s) => s.trim()).filter(Boolean);
+      const chat = body.chat as IDataObject | undefined;
+      const chatId = String(body.chat_id ?? chat?.id ?? '');
+      if (allowed.length && !allowed.includes(chatId)) return { workflowData: [] };
+    }
 
     return {
       workflowData: [this.helpers.returnJsonArray([eventData as unknown as IDataObject])],

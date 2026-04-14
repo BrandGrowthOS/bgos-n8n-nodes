@@ -116,6 +116,21 @@ export async function saveChatHistory(
   });
 }
 
+export async function deleteMessage(
+  this: IExecuteFunctions,
+  options: BgosApiOptions,
+  messageId: string | number,
+): Promise<{ success: boolean }> {
+  const url = `${options.baseUrl.replace(/\/$/, '')}/api/v1/messages/${messageId}`;
+  await this.helpers.httpRequest({
+    method: 'DELETE',
+    url,
+    headers: buildHeaders(options.apiKey),
+    json: false,
+  });
+  return { success: true };
+}
+
 export async function sendMessageToBackend(
   this: IExecuteFunctions,
   options: BgosApiOptions,
@@ -166,27 +181,6 @@ export async function sendMessageToBackend(
   });
 }
 
-/**
- * Push a real-time event to the BGOS frontend via the public /webhook/{eventType} endpoint.
- * No API key required — these endpoints are public. The user_id in the payload
- * determines which WebSocket client receives the event.
- */
-export async function pushEventToFrontend(
-  this: IExecuteFunctions,
-  baseUrl: string,
-  eventType: string,
-  payload: Record<string, unknown>,
-): Promise<unknown> {
-  const url = `${baseUrl.replace(/\/$/, '')}/webhook/${eventType}`;
-  return this.helpers.httpRequest({
-    method: 'POST',
-    url,
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: payload,
-    json: true,
-  });
-}
-
 export async function reportCallbackResult(
   this: IExecuteFunctions,
   options: BgosApiOptions,
@@ -207,4 +201,76 @@ export async function reportCallbackResult(
     body,
     json: true,
   }) as Promise<{ success: boolean }>;
+}
+
+export interface FileUploadResult {
+  id: string;
+  key: string;
+  url: string;
+  type: string;
+  size: number;
+  userId: string;
+  createdAt: string;
+}
+
+/**
+ * Step 1: Request a presigned S3 upload URL from the BGOS backend.
+ */
+export async function getUploadUrl(
+  this: IExecuteFunctions,
+  options: BgosApiOptions,
+  userId: string,
+  fileName: string,
+  contentType: string,
+  size: number,
+): Promise<{ uploadUrl: string; key: string }> {
+  const url = `${options.baseUrl.replace(/\/$/, '')}/api/v1/files/upload-url?userId=${encodeURIComponent(userId)}`;
+  return this.helpers.httpRequest({
+    method: 'POST',
+    url,
+    headers: buildHeaders(options.apiKey),
+    body: { fileName, contentType, size },
+    json: true,
+  }) as Promise<{ uploadUrl: string; key: string }>;
+}
+
+/**
+ * Step 2: Upload binary buffer directly to S3 using the presigned PUT URL.
+ * No Authorization header — S3 presigned URLs handle auth themselves.
+ */
+export async function uploadBinaryToS3(
+  this: IExecuteFunctions,
+  uploadUrl: string,
+  buffer: Buffer,
+  contentType: string,
+): Promise<void> {
+  await this.helpers.httpRequest({
+    method: 'PUT',
+    url: uploadUrl,
+    headers: { 'Content-Type': contentType },
+    body: buffer,
+    json: false,
+    encoding: 'arraybuffer',
+  });
+}
+
+/**
+ * Step 3: Save file metadata to the BGOS backend after a successful S3 upload.
+ */
+export async function saveFileMeta(
+  this: IExecuteFunctions,
+  options: BgosApiOptions,
+  userId: string,
+  key: string,
+  type: string,
+  size: number,
+): Promise<FileUploadResult> {
+  const url = `${options.baseUrl.replace(/\/$/, '')}/api/v1/files?userId=${encodeURIComponent(userId)}`;
+  return this.helpers.httpRequest({
+    method: 'POST',
+    url,
+    headers: buildHeaders(options.apiKey),
+    body: { key, type, size },
+    json: true,
+  }) as Promise<FileUploadResult>;
 }

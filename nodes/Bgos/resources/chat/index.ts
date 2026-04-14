@@ -24,18 +24,18 @@ export const chatOperations: INodeProperties[] = [
 				},
 				action: 'Create a chat',
 			},
-			{
-				name: 'Get Chat',
-				value: 'getChat',
-				description: 'Get a chat by ID',
-				routing: {
-					request: {
-						method: 'GET',
-						url: '=/api/v1/chats/{{$parameter.chatId}}/details',
-					},
+		{
+			name: 'Get Chat',
+			value: 'getChat',
+			description: 'Get a chat by ID',
+			routing: {
+				request: {
+					method: 'GET',
+					url: '=/api/v1/chats/{{$parameter.chatId}}',
 				},
-				action: 'Get a chat',
 			},
+			action: 'Get a chat',
+		},
 			{
 				name: 'Rename Chat',
 				value: 'renameChat',
@@ -224,6 +224,27 @@ export const chatFields: INodeProperties[] = [
 			},
 		},
 		description: 'The new chat title',
+	},
+	// --- incrementUnread userId body ---
+	{
+		displayName: 'User ID',
+		name: 'userId',
+		type: 'string',
+		required: true,
+		default: '',
+		displayOptions: {
+			show: {
+				resource: ['chat'],
+				operation: ['incrementUnread'],
+			},
+		},
+		routing: {
+			send: {
+				type: 'body',
+				property: 'userId',
+			},
+		},
+		description: 'The user ID (for ownership validation)',
 	},
 	// --- markAsRead body ---
 	{

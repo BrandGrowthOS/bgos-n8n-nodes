@@ -5,11 +5,41 @@ import {
   INodeType,
   INodeTypeDescription,
   NodeConnectionTypes,
+  NodeOperationError,
 } from 'n8n-workflow';
 
 import { handleEventByType } from './handler/eventHandler';
 
 type BgosCreds = { baseUrl?: string; apiUrl?: string; apiKey?: string };
+
+type NodeParams = {
+  operation: string;
+  resource?: string;
+  userId?: string;
+  apiBaseUrl?: string;
+  apiKey?: string;
+  assistantId?: string;
+  chatId?: string;
+  messageText?: string;
+  fileId?: string;
+  sender?: string;
+  options?: string;
+  deleteMessageId?: string;
+  chatTitle?: string;
+  messages?: string;
+  assistantName?: string;
+  assistantSubtitle?: string;
+  assistantAvatarUrl?: string;
+  assistantWebhookUrl?: string;
+  assistantCode?: string;
+  binaryPropertyName?: string;
+  uploadFileName?: string;
+  messageId?: string;
+  optionId?: string;
+  callbackSuccess?: boolean;
+  callbackError?: string;
+  [key: string]: unknown;
+};
 
 export class BGOSAction implements INodeType {
   description: INodeTypeDescription = {
@@ -18,113 +48,419 @@ export class BGOSAction implements INodeType {
     icon: 'file:bgos.svg',
     group: ['transform'],
     version: 1,
-    subtitle: '={{$parameter["operation"]}}',
-    description: 'Process BGOS events',
+    subtitle: '={{$parameter["resource"] + ": " + $parameter["operation"]}}',
+    description: 'Interact with the BGOS platform',
     defaults: { name: 'BGOS Action' },
     inputs: [NodeConnectionTypes.Main],
     outputs: [NodeConnectionTypes.Main],
     credentials: [
       {
         name: 'bgosApi',
-        required: false,
-        displayOptions: {
-          show: {
-            operation: [
-              'pushEventToFrontend',
-              'sendMessageBackend',
-              'reportCallbackResult',
-              'createAssistant',
-              'updateAssistant',
-              'deleteAssistant',
-              'renameChat',
-              'deleteChat',
-              'saveChatHistory',
-            ],
-          },
-        },
+        required: true,
       },
     ],
     properties: [
+      // ── Resource ─────────────────────────────────────────────────────────
+      {
+        displayName: 'Resource',
+        name: 'resource',
+        type: 'options',
+        noDataExpression: true,
+        options: [
+          { name: 'Assistant', value: 'assistant' },
+          { name: 'Callback', value: 'callback' },
+          { name: 'Chat', value: 'chat' },
+          { name: 'File', value: 'file' },
+          { name: 'Message', value: 'message' },
+        ],
+        default: 'message',
+      },
+
+      // ── Message operations ────────────────────────────────────────────────
       {
         displayName: 'Operation',
         name: 'operation',
         type: 'options',
         noDataExpression: true,
+        displayOptions: { show: { resource: ['message'] } },
         options: [
-          { name: 'Push Event to Frontend', value: 'pushEventToFrontend', description: 'Push a real-time event to the BGOS frontend via WebSocket (POST /webhook/{event_type}) — no auth required' },
-          { name: 'Send Message to Agent', value: 'sendMessage', description: 'Send message event to Agent webhook (Ava)' },
-          { name: 'Send Message to BGOS', value: 'sendMessageBackend', description: 'Send message to BGOS backend API (POST /api/v1/send-message)' },
-          { name: 'Send Voice Message to BGOS', value: 'sendVoiceMessageBackend', description: 'Send voice message to BGOS backend API' },
-          { name: 'Send File to BGOS', value: 'sendFileMessageBackend', description: 'Send file attachment(s) to BGOS backend API' },
-          { name: 'Send Code Artifact to BGOS', value: 'sendCodeArtifactBackend', description: 'Send code artifact to BGOS backend API' },
-          { name: 'Send Article to BGOS', value: 'sendArticleBackend', description: 'Send long-form article to BGOS backend API' },
-          { name: 'Report Callback Result', value: 'reportCallbackResult', description: 'Report success/error after processing button click' },
-          { name: 'Create Assistant', value: 'createAssistant', description: 'Create assistant via BGOS backend API' },
-          { name: 'Update Assistant', value: 'updateAssistant', description: 'Update assistant via BGOS backend API' },
-          { name: 'Delete Assistant', value: 'deleteAssistant', description: 'Delete assistant via BGOS backend API' },
-          { name: 'Rename Chat', value: 'renameChat', description: 'Rename chat via BGOS backend API' },
-          { name: 'Delete Chat', value: 'deleteChat', description: 'Delete chat via BGOS backend API' },
-          { name: 'Save Chat History', value: 'saveChatHistory', description: 'Save messages via BGOS backend API (POST /messages/bulk)' },
+          {
+            name: 'Delete a Message',
+            value: 'deleteMessage',
+            description: 'Delete a message from a chat',
+            action: 'Delete a message',
+          },
+          {
+            name: 'Send a Message',
+            value: 'sendMessage',
+            description: 'Send an assistant reply to the user with optional file attachment',
+            action: 'Send a message',
+          },
         ],
         default: 'sendMessage',
         required: true,
-        description: 'Select operation to perform',
       },
+
+      // ── Chat operations ───────────────────────────────────────────────────
       {
-        displayName: 'Event Type',
-        name: 'pushEventType',
+        displayName: 'Operation',
+        name: 'operation',
         type: 'options',
+        noDataExpression: true,
+        displayOptions: { show: { resource: ['chat'] } },
         options: [
-          { name: 'message', value: 'message' },
-          { name: 'edited_message', value: 'edited_message' },
-          { name: 'voice_message', value: 'voice_message' },
-          { name: 'new_chat', value: 'new_chat' },
-          { name: 'chat_renamed', value: 'chat_renamed' },
-          { name: 'new_assistant', value: 'new_assistant' },
-          { name: 'voice_started', value: 'voice_started' },
-          { name: 'voice_ended', value: 'voice_ended' },
-          { name: 'reply_message', value: 'reply_message' },
-          { name: 'button_clicked', value: 'button_clicked' },
-          { name: 'message_deleted', value: 'message_deleted' },
-          { name: 'chat_deleted', value: 'chat_deleted' },
+          {
+            name: 'Delete a Chat',
+            value: 'deleteChat',
+            description: 'Delete a chat',
+            action: 'Delete a chat',
+          },
+          {
+            name: 'Save Chat History',
+            value: 'saveChatHistory',
+            description: 'Bulk-save messages to a chat',
+            action: 'Save chat history',
+          },
+          {
+            name: 'Set Title on a Chat',
+            value: 'renameChat',
+            description: 'Rename a chat',
+            action: 'Set title on a chat',
+          },
         ],
-        default: 'message',
+        default: 'renameChat',
         required: true,
-        description: 'Which /webhook/{type} endpoint to call. Overrides event_type from input if set.',
-        displayOptions: { show: { operation: ['pushEventToFrontend'] } },
       },
+
+      // ── Assistant operations ──────────────────────────────────────────────
       {
-        displayName: 'Assistant Webhook URL',
-        name: 'webhookUrl',
+        displayName: 'Operation',
+        name: 'operation',
+        type: 'options',
+        noDataExpression: true,
+        displayOptions: { show: { resource: ['assistant'] } },
+        options: [
+          {
+            name: 'Create an Assistant',
+            value: 'createAssistant',
+            description: 'Create a new assistant',
+            action: 'Create an assistant',
+          },
+          {
+            name: 'Delete an Assistant',
+            value: 'deleteAssistant',
+            description: 'Delete an assistant',
+            action: 'Delete an assistant',
+          },
+          {
+            name: 'Update an Assistant',
+            value: 'updateAssistant',
+            description: 'Update an existing assistant',
+            action: 'Update an assistant',
+          },
+        ],
+        default: 'createAssistant',
+        required: true,
+      },
+
+      // ── File operations ───────────────────────────────────────────────────
+      {
+        displayName: 'Operation',
+        name: 'operation',
+        type: 'options',
+        noDataExpression: true,
+        displayOptions: { show: { resource: ['file'] } },
+        options: [
+          {
+            name: 'Upload a File',
+            value: 'uploadFile',
+            description: 'Upload a binary file (image, video, document) and get back a file ID',
+            action: 'Upload a file',
+          },
+        ],
+        default: 'uploadFile',
+        required: true,
+      },
+
+      // ── Callback operations ───────────────────────────────────────────────
+      {
+        displayName: 'Operation',
+        name: 'operation',
+        type: 'options',
+        noDataExpression: true,
+        displayOptions: { show: { resource: ['callback'] } },
+        options: [
+          {
+            name: 'Answer a Callback',
+            value: 'answerCallback',
+            description: 'Report success or failure after processing a button click',
+            action: 'Answer a callback',
+          },
+        ],
+        default: 'answerCallback',
+        required: true,
+      },
+
+      // ── Send a Message: required fields ───────────────────────────────────
+      {
+        displayName: 'Assistant ID',
+        name: 'assistantId',
         type: 'string',
         default: '',
-        placeholder: 'https://n8n.example.com/webhook/ava',
-        description: 'Override assistant webhook URL for Send Message to Agent. If empty, uses webhook from trigger event.',
-        displayOptions: { show: { operation: ['sendMessage'] } },
+        placeholder: '42',
+        description: 'ID of the assistant sending the message. Falls back to assistantId / assistant_id from input data.',
+        displayOptions: { show: { resource: ['message'], operation: ['sendMessage'] } },
       },
+      {
+        displayName: 'Chat ID',
+        name: 'chatId',
+        type: 'string',
+        default: '',
+        placeholder: '123',
+        description: 'ID of the target chat. Falls back to chatId / chat_id from input data.',
+        displayOptions: { show: { resource: ['message'], operation: ['sendMessage'] } },
+      },
+      {
+        displayName: 'Text',
+        name: 'messageText',
+        type: 'string',
+        typeOptions: { rows: 4 },
+        default: '',
+        placeholder: 'Hello! How can I help you?',
+        description: 'Message text. Required when no file is attached.',
+        displayOptions: { show: { resource: ['message'], operation: ['sendMessage'] } },
+      },
+
+      // ── Send a Message: additional fields ─────────────────────────────────
+      {
+        displayName: 'Additional Fields',
+        name: 'additionalFields',
+        type: 'collection',
+        placeholder: 'Add Field',
+        default: {},
+        displayOptions: { show: { resource: ['message'], operation: ['sendMessage'] } },
+        options: [
+          {
+            displayName: 'File ID',
+            name: 'fileId',
+            type: 'string',
+            default: '',
+            placeholder: 'abc-123',
+            description: 'ID of a previously uploaded file to attach (image, video, or document). Use the "Upload a File" operation first to get the file ID.',
+          },
+          {
+            displayName: 'Sender',
+            name: 'sender',
+            type: 'options',
+            default: 'assistant',
+            options: [
+              { name: 'Assistant', value: 'assistant' },
+              { name: 'User', value: 'user' },
+            ],
+            description: 'Who is sending the message',
+          },
+          {
+            displayName: 'Interactive Buttons (JSON)',
+            name: 'options',
+            type: 'string',
+            default: '',
+            placeholder: '[{"label":"Yes","value":"yes"},{"label":"No","value":"no"}]',
+            description: 'JSON array of button options to display with the message',
+          },
+        ],
+      },
+
+      // ── Delete a Message ──────────────────────────────────────────────────
+      {
+        displayName: 'Message ID',
+        name: 'deleteMessageId',
+        type: 'string',
+        default: '',
+        placeholder: '456',
+        description: 'ID of the message to delete. Falls back to message_id / messageId from input data.',
+        displayOptions: { show: { resource: ['message'], operation: ['deleteMessage'] } },
+      },
+
+      // ── Chat: Set Title fields ────────────────────────────────────────────
+      {
+        displayName: 'Chat ID',
+        name: 'chatId',
+        type: 'string',
+        default: '',
+        placeholder: '123',
+        description: 'ID of the chat. Falls back to chat_id / chat.id from input data.',
+        displayOptions: { show: { resource: ['chat'], operation: ['renameChat', 'deleteChat', 'saveChatHistory'] } },
+      },
+      {
+        displayName: 'New Title',
+        name: 'chatTitle',
+        type: 'string',
+        default: '',
+        placeholder: 'My chat',
+        description: 'New title for the chat.',
+        displayOptions: { show: { resource: ['chat'], operation: ['renameChat'] } },
+      },
+      {
+        displayName: 'Messages (JSON)',
+        name: 'messages',
+        type: 'string',
+        typeOptions: { rows: 4 },
+        default: '',
+        placeholder: '[{"sender":"assistant","text":"Hello","chatId":123}]',
+        description: 'JSON array of messages to bulk-save. Falls back to messages / message from input data.',
+        displayOptions: { show: { resource: ['chat'], operation: ['saveChatHistory'] } },
+      },
+
+      // ── Assistant fields ──────────────────────────────────────────────────
+      {
+        displayName: 'Assistant ID',
+        name: 'assistantId',
+        type: 'string',
+        default: '',
+        placeholder: '42',
+        description: 'ID of the assistant to update or delete. Falls back to assistant_id / assistant.id from input data.',
+        displayOptions: { show: { resource: ['assistant'], operation: ['updateAssistant', 'deleteAssistant'] } },
+      },
+      {
+        displayName: 'Name',
+        name: 'assistantName',
+        type: 'string',
+        default: '',
+        placeholder: 'Ava',
+        description: 'Assistant name.',
+        displayOptions: { show: { resource: ['assistant'], operation: ['createAssistant', 'updateAssistant'] } },
+      },
+      {
+        displayName: 'Additional Fields',
+        name: 'additionalFields',
+        type: 'collection',
+        placeholder: 'Add Field',
+        default: {},
+        displayOptions: { show: { resource: ['assistant'], operation: ['createAssistant', 'updateAssistant'] } },
+        options: [
+          {
+            displayName: 'Avatar URL',
+            name: 'assistantAvatarUrl',
+            type: 'string',
+            default: '',
+            placeholder: 'https://example.com/avatar.png',
+            description: 'Assistant avatar URL.',
+          },
+          {
+            displayName: 'Code',
+            name: 'assistantCode',
+            type: 'string',
+            default: '',
+            placeholder: 'ava',
+            description: 'Assistant code/identifier.',
+          },
+          {
+            displayName: 'Subtitle',
+            name: 'assistantSubtitle',
+            type: 'string',
+            default: '',
+            placeholder: 'Your personal assistant',
+            description: 'Assistant subtitle.',
+          },
+          {
+            displayName: 'Webhook URL',
+            name: 'assistantWebhookUrl',
+            type: 'string',
+            default: '',
+            placeholder: 'https://n8n.example.com/webhook/ava',
+            description: 'Assistant webhook URL.',
+          },
+        ],
+      },
+
+      // ── File: Upload a File fields ────────────────────────────────────────
+      {
+        displayName: 'Binary Property',
+        name: 'binaryPropertyName',
+        type: 'string',
+        default: 'data',
+        placeholder: 'data',
+        description: 'Name of the binary property on the input item that contains the file to upload.',
+        displayOptions: { show: { resource: ['file'], operation: ['uploadFile'] } },
+      },
+      {
+        displayName: 'Additional Fields',
+        name: 'additionalFields',
+        type: 'collection',
+        placeholder: 'Add Field',
+        default: {},
+        displayOptions: { show: { resource: ['file'], operation: ['uploadFile'] } },
+        options: [
+          {
+            displayName: 'File Name',
+            name: 'uploadFileName',
+            type: 'string',
+            default: '',
+            placeholder: 'document.pdf',
+            description: 'Override the file name. If empty, uses the binary data file name.',
+          },
+        ],
+      },
+
+      // ── Callback: Answer a Callback fields ────────────────────────────────
+      {
+        displayName: 'Message ID',
+        name: 'messageId',
+        type: 'string',
+        default: '',
+        placeholder: '456',
+        description: 'ID of the message that contained the clicked button. Falls back to message_id from input data.',
+        displayOptions: { show: { resource: ['callback'], operation: ['answerCallback'] } },
+      },
+      {
+        displayName: 'Option ID',
+        name: 'optionId',
+        type: 'string',
+        default: '',
+        placeholder: '789',
+        description: 'ID of the button option that was clicked. Falls back to option_id from input data.',
+        displayOptions: { show: { resource: ['callback'], operation: ['answerCallback'] } },
+      },
+      {
+        displayName: 'Success',
+        name: 'callbackSuccess',
+        type: 'boolean',
+        default: true,
+        description: 'Whether button processing succeeded. Set to false to report an error.',
+        displayOptions: { show: { resource: ['callback'], operation: ['answerCallback'] } },
+      },
+      {
+        displayName: 'Additional Fields',
+        name: 'additionalFields',
+        type: 'collection',
+        placeholder: 'Add Field',
+        default: {},
+        displayOptions: { show: { resource: ['callback'], operation: ['answerCallback'] } },
+        options: [
+          {
+            displayName: 'Error Message',
+            name: 'callbackError',
+            type: 'string',
+            default: '',
+            placeholder: 'Something went wrong',
+            description: 'Error message to show when Success is false.',
+          },
+        ],
+      },
+
+      // ── Shared: User ID ───────────────────────────────────────────────────
       {
         displayName: 'User ID',
         name: 'userId',
         type: 'string',
         default: '',
         placeholder: 'user_xxx',
-        description: 'Override user ID. If empty, uses user_id from trigger event.',
-      },
-      {
-        displayName: 'Callback Success',
-        name: 'callbackSuccess',
-        type: 'boolean',
-        default: true,
-        description: 'Set to false to report an error.',
-        displayOptions: { show: { operation: ['reportCallbackResult'] } },
-      },
-      {
-        displayName: 'Callback Error Message',
-        name: 'callbackError',
-        type: 'string',
-        default: '',
-        placeholder: 'Optional error message when success is false',
-        displayOptions: { show: { operation: ['reportCallbackResult'] } },
+        description: 'Override the user ID. If empty, falls back to user_id from the input data.',
+        displayOptions: {
+          show: {
+            resource: ['chat', 'assistant', 'callback', 'file'],
+          },
+        },
       },
     ],
   };
@@ -135,26 +471,80 @@ export class BGOSAction implements INodeType {
 
     for (let i = 0; i < items.length; i += 1) {
       const operation = this.getNodeParameter('operation', i) as string;
+      const resource = this.getNodeParameter('resource', i) as string;
+
       try {
         const eventData = items[i].json as Record<string, unknown>;
         const rawEventType = eventData.event_type;
         const eventType = typeof rawEventType === 'string' ? rawEventType : String(rawEventType ?? '');
-        if (!eventType) throw new Error('Event type (event_type) is required in input data');
 
-        const creds = (await this.getCredentials('bgosApi')) as BgosCreds | undefined;
+        const creds = (await this.getCredentials('bgosApi').catch(() => undefined)) as BgosCreds | undefined;
         const apiBaseUrl = creds?.baseUrl ?? creds?.apiUrl ?? '';
-        const nodeParams = {
+
+        const additionalFields = (this.getNodeParameter('additionalFields', i, {}) as Record<string, unknown>);
+
+        const nodeParams: NodeParams = {
           operation,
-          webhookUrl: String(this.getNodeParameter('webhookUrl', i, '') ?? ''),
-          userId: String(this.getNodeParameter('userId', i, '') ?? ''),
+          resource,
           apiBaseUrl,
           apiKey: creds?.apiKey ?? '',
-          callbackSuccess: Boolean(this.getNodeParameter('callbackSuccess', i, true)),
-          callbackError: String(this.getNodeParameter('callbackError', i, '') ?? ''),
-          pushEventType: operation === 'pushEventToFrontend'
-            ? String(this.getNodeParameter('pushEventType', i, 'message') ?? 'message')
-            : '',
         };
+
+        if (operation === 'sendMessage') {
+          nodeParams.assistantId = String(this.getNodeParameter('assistantId', i, '') ?? '');
+          nodeParams.chatId = String(this.getNodeParameter('chatId', i, '') ?? '');
+          nodeParams.messageText = String(this.getNodeParameter('messageText', i, '') ?? '');
+          nodeParams.fileId = String(additionalFields.fileId ?? '');
+          nodeParams.sender = String(additionalFields.sender ?? 'assistant');
+          nodeParams.options = String(additionalFields.options ?? '');
+        }
+
+        if (operation === 'deleteMessage') {
+          nodeParams.deleteMessageId = String(this.getNodeParameter('deleteMessageId', i, '') ?? '');
+        }
+
+        if (['renameChat', 'deleteChat', 'saveChatHistory'].includes(operation)) {
+          nodeParams.userId = String(this.getNodeParameter('userId', i, '') ?? '');
+          nodeParams.chatId = String(this.getNodeParameter('chatId', i, '') ?? '');
+        }
+
+        if (operation === 'renameChat') {
+          nodeParams.chatTitle = String(this.getNodeParameter('chatTitle', i, '') ?? '');
+        }
+
+        if (operation === 'saveChatHistory') {
+          nodeParams.messages = String(this.getNodeParameter('messages', i, '') ?? '');
+        }
+
+        if (['createAssistant', 'updateAssistant', 'deleteAssistant'].includes(operation)) {
+          nodeParams.userId = String(this.getNodeParameter('userId', i, '') ?? '');
+        }
+
+        if (['updateAssistant', 'deleteAssistant'].includes(operation)) {
+          nodeParams.assistantId = String(this.getNodeParameter('assistantId', i, '') ?? '');
+        }
+
+        if (['createAssistant', 'updateAssistant'].includes(operation)) {
+          nodeParams.assistantName = String(this.getNodeParameter('assistantName', i, '') ?? '');
+          nodeParams.assistantSubtitle = String(additionalFields.assistantSubtitle ?? '');
+          nodeParams.assistantAvatarUrl = String(additionalFields.assistantAvatarUrl ?? '');
+          nodeParams.assistantWebhookUrl = String(additionalFields.assistantWebhookUrl ?? '');
+          nodeParams.assistantCode = String(additionalFields.assistantCode ?? '');
+        }
+
+        if (operation === 'uploadFile') {
+          nodeParams.binaryPropertyName = String(this.getNodeParameter('binaryPropertyName', i, 'data') ?? 'data');
+          nodeParams.userId = String(this.getNodeParameter('userId', i, '') ?? '');
+          nodeParams.uploadFileName = String(additionalFields.uploadFileName ?? '');
+        }
+
+        if (operation === 'answerCallback') {
+          nodeParams.messageId = String(this.getNodeParameter('messageId', i, '') ?? '');
+          nodeParams.optionId = String(this.getNodeParameter('optionId', i, '') ?? '');
+          nodeParams.userId = String(this.getNodeParameter('userId', i, '') ?? '');
+          nodeParams.callbackSuccess = Boolean(this.getNodeParameter('callbackSuccess', i, true));
+          nodeParams.callbackError = String(additionalFields.callbackError ?? '');
+        }
 
         const result = await handleEventByType.call(this, eventType, eventData, nodeParams);
         returnData.push({
@@ -164,13 +554,18 @@ export class BGOSAction implements INodeType {
           } as IDataObject,
         });
       } catch (error) {
-        returnData.push({
-          json: {
-            ...items[i].json,
-            success: false,
-            error: error instanceof Error ? error.message : 'Unknown error',
-          },
-        });
+        const message = error instanceof Error ? error.message : 'Unknown error';
+        if (this.continueOnFail()) {
+          returnData.push({
+            json: {
+              ...(items[i].json as Record<string, unknown>),
+              success: false,
+              error: message,
+            },
+          });
+          continue;
+        }
+        throw new NodeOperationError(this.getNode(), message, { itemIndex: i });
       }
     }
     return [returnData];
