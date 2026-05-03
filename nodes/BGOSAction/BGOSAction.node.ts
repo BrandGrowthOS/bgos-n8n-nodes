@@ -38,6 +38,16 @@ type NodeParams = {
   optionId?: string;
   callbackSuccess?: boolean;
   callbackError?: string;
+  // Peer Agent (cross-channel a2a)
+  callerAssistantId?: string;
+  targetAssistantId?: string;
+  parentMessageId?: string;
+  peerMessageText?: string;
+  waitForReply?: boolean;
+  peerTimeoutSeconds?: number;
+  peerTurnState?: string;
+  peerAssistantId?: string;
+  peerSummary?: string;
   [key: string]: unknown;
 };
 
@@ -72,6 +82,7 @@ export class BGOSAction implements INodeType {
           { name: 'Chat', value: 'chat' },
           { name: 'File', value: 'file' },
           { name: 'Message', value: 'message' },
+          { name: 'Peer Agent', value: 'peerAgent' },
         ],
         default: 'message',
       },
@@ -179,6 +190,47 @@ export class BGOSAction implements INodeType {
           },
         ],
         default: 'uploadFile',
+        required: true,
+      },
+
+      // ── Peer Agent operations (cross-channel a2a, see capabilities §11) ───
+      {
+        displayName: 'Operation',
+        name: 'operation',
+        type: 'options',
+        noDataExpression: true,
+        displayOptions: { show: { resource: ['peerAgent'] } },
+        options: [
+          {
+            name: 'List Peers',
+            value: 'listPeers',
+            description:
+              'Discover the user’s other assistants on this BGOS account. Each entry includes an `introduced` flag — false means the user has not enabled this caller→target row in the Agent Permissions matrix and `Send to Peer` will return `requires_introduction`.',
+            action: 'List discoverable peer assistants',
+          },
+          {
+            name: 'Send to Peer',
+            value: 'sendToPeer',
+            description:
+              'Send a one-shot message into another assistant’s side-thread. The user sees the exchange unfold inline as a SideConversationCard anchored to `parentMessageId`. Pass `waitForReply: true` to block until the peer replies (server cap 85s — DO NOT retry on timeout, the message is already saved).',
+            action: 'Send a message to a peer assistant',
+          },
+          {
+            name: 'Complete Peer Thread',
+            value: 'completePeerThread',
+            description:
+              'Close the active conversation between this assistant and a peer. The optional summary becomes the collapsed-state caption on the SideConversationCard.',
+            action: 'Close an active peer conversation',
+          },
+          {
+            name: 'Peer Status',
+            value: 'peerStatus',
+            description:
+              'Check whether a peer is online and whether this assistant has an open conversation with them. Useful before `Send to Peer` to know if the peer will see the message immediately or only on next reconnect.',
+            action: 'Check peer presence',
+          },
+        ],
+        default: 'listPeers',
         required: true,
       },
 
@@ -448,6 +500,127 @@ export class BGOSAction implements INodeType {
         ],
       },
 
+      // ── Peer Agent: shared fields ─────────────────────────────────────────
+      {
+        displayName: 'Caller Assistant ID',
+        name: 'callerAssistantId',
+        type: 'string',
+        default: '',
+        placeholder: '42',
+        required: true,
+        description:
+          'Assistant ID of THIS workflow’s agent (the caller). Sent as the X-Caller-Assistant-Id header — backend uses it to enforce the introduction matrix and stamp the inbound peer message with the originator. Falls back to assistantId / assistant_id from input data.',
+        displayOptions: { show: { resource: ['peerAgent'] } },
+      },
+
+      // ── Send to Peer: required fields ─────────────────────────────────────
+      {
+        displayName: 'Target Assistant ID',
+        name: 'targetAssistantId',
+        type: 'string',
+        default: '',
+        placeholder: '99',
+        required: true,
+        description:
+          'Assistant ID of the peer to send to. Get this from a "List Peers" call earlier in the workflow.',
+        displayOptions: { show: { resource: ['peerAgent'], operation: ['sendToPeer'] } },
+      },
+      {
+        displayName: 'Parent Message ID',
+        name: 'parentMessageId',
+        type: 'string',
+        default: '',
+        placeholder: '12345',
+        required: true,
+        description:
+          'A message ID in the caller’s chat that anchors the SideConversationCard. Typically the id of a "Looping in <peer>..." reply you sent first (so the card visually attaches to that reply).',
+        displayOptions: { show: { resource: ['peerAgent'], operation: ['sendToPeer'] } },
+      },
+      {
+        displayName: 'Text',
+        name: 'peerMessageText',
+        type: 'string',
+        typeOptions: { rows: 4 },
+        default: '',
+        required: true,
+        placeholder: 'Hey, can you create that S3 bucket?',
+        description: 'Message body for the peer agent.',
+        displayOptions: { show: { resource: ['peerAgent'], operation: ['sendToPeer'] } },
+      },
+      {
+        displayName: 'Wait For Reply',
+        name: 'waitForReply',
+        type: 'boolean',
+        default: false,
+        description:
+          'Block until the peer replies. Server cap is 85s. DO NOT retry on timeout — the message is already saved. If you need the reply later, instead poll GET /api/v1/peers/threads/{parentMessageId}.',
+        displayOptions: { show: { resource: ['peerAgent'], operation: ['sendToPeer'] } },
+      },
+      {
+        displayName: 'Send to Peer — Additional Fields',
+        name: 'additionalFields',
+        type: 'collection',
+        placeholder: 'Add Field',
+        default: {},
+        displayOptions: { show: { resource: ['peerAgent'], operation: ['sendToPeer'] } },
+        options: [
+          {
+            displayName: 'Timeout Seconds',
+            name: 'timeoutSeconds',
+            type: 'number',
+            default: 60,
+            description:
+              'How long to wait when Wait For Reply is on. Server cap is 85s. Default 60s.',
+          },
+          {
+            displayName: 'Turn State',
+            name: 'turnState',
+            type: 'options',
+            default: 'expecting_reply',
+            options: [
+              { name: 'Expecting Reply', value: 'expecting_reply' },
+              { name: 'More Coming', value: 'more_coming' },
+              { name: 'Final', value: 'final' },
+            ],
+            description:
+              'Lifecycle hint. Default expecting_reply yields the turn to the peer. more_coming keeps the turn for back-to-back updates. final closes the conversation server-side.',
+          },
+        ],
+      },
+
+      // ── Peer Status: required fields ──────────────────────────────────────
+      {
+        displayName: 'Peer Assistant ID',
+        name: 'peerAssistantId',
+        type: 'string',
+        default: '',
+        placeholder: '99',
+        required: true,
+        description:
+          'Assistant ID of the peer to check status for (or close the conversation with).',
+        displayOptions: {
+          show: {
+            resource: ['peerAgent'],
+            operation: ['peerStatus', 'completePeerThread'],
+          },
+        },
+      },
+
+      // ── Complete Peer Thread: optional summary ────────────────────────────
+      {
+        displayName: 'Summary',
+        name: 'peerSummary',
+        type: 'string',
+        typeOptions: { rows: 2 },
+        default: '',
+        placeholder: 'Hades created bgos-dev-uploads in us-east-1, public access blocked',
+        description:
+          'One-line synthesis of what the peer accomplished — becomes the collapsed-state caption on the SideConversationCard. Strongly recommended; without it the UI shows a generic “Conversation completed”. Max 1024 chars.',
+        displayOptions: {
+          show: { resource: ['peerAgent'], operation: ['completePeerThread'] },
+        },
+      },
+
       // ── Shared: User ID ───────────────────────────────────────────────────
       {
         displayName: 'User ID',
@@ -544,6 +717,47 @@ export class BGOSAction implements INodeType {
           nodeParams.userId = String(this.getNodeParameter('userId', i, '') ?? '');
           nodeParams.callbackSuccess = Boolean(this.getNodeParameter('callbackSuccess', i, true));
           nodeParams.callbackError = String(additionalFields.callbackError ?? '');
+        }
+
+        if (
+          operation === 'listPeers' ||
+          operation === 'sendToPeer' ||
+          operation === 'completePeerThread' ||
+          operation === 'peerStatus'
+        ) {
+          nodeParams.callerAssistantId = String(
+            this.getNodeParameter('callerAssistantId', i, '') ?? '',
+          );
+        }
+        if (operation === 'sendToPeer') {
+          nodeParams.targetAssistantId = String(
+            this.getNodeParameter('targetAssistantId', i, '') ?? '',
+          );
+          nodeParams.parentMessageId = String(
+            this.getNodeParameter('parentMessageId', i, '') ?? '',
+          );
+          nodeParams.peerMessageText = String(
+            this.getNodeParameter('peerMessageText', i, '') ?? '',
+          );
+          nodeParams.waitForReply = Boolean(
+            this.getNodeParameter('waitForReply', i, false),
+          );
+          nodeParams.peerTimeoutSeconds =
+            additionalFields.timeoutSeconds !== undefined
+              ? Number(additionalFields.timeoutSeconds)
+              : undefined;
+          nodeParams.peerTurnState =
+            (additionalFields.turnState as string | undefined) ?? undefined;
+        }
+        if (operation === 'peerStatus' || operation === 'completePeerThread') {
+          nodeParams.peerAssistantId = String(
+            this.getNodeParameter('peerAssistantId', i, '') ?? '',
+          );
+        }
+        if (operation === 'completePeerThread') {
+          nodeParams.peerSummary = String(
+            this.getNodeParameter('peerSummary', i, '') ?? '',
+          );
         }
 
         const result = await handleEventByType.call(this, eventType, eventData, nodeParams);

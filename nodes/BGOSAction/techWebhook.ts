@@ -11,6 +11,22 @@ function buildHeaders(apiKey?: string): Record<string, string> {
   return headers;
 }
 
+/**
+ * Headers for peer (cross-channel a2a) endpoints. Carries the standard
+ * X-API-Key plus X-Caller-Assistant-Id which the backend uses to enforce
+ * the introduction matrix and stamp the inbound peer message with the
+ * originator. See `bgos-agent-capabilities.md` §11.
+ */
+function buildPeerHeaders(
+  apiKey: string | undefined,
+  callerAssistantId: number,
+): Record<string, string> {
+  return {
+    ...buildHeaders(apiKey),
+    'X-Caller-Assistant-Id': String(callerAssistantId),
+  };
+}
+
 export async function createAssistant(
   this: IExecuteFunctions,
   options: BgosApiOptions,
@@ -273,4 +289,159 @@ export async function saveFileMeta(
     body: { key, type, size },
     json: true,
   }) as Promise<FileUploadResult>;
+}
+
+// ─── Peer (cross-channel agent-to-agent) endpoints — see capabilities §11 ────
+
+export interface PeerEntry {
+  assistantId: number;
+  name: string;
+  avatarUrl?: string | null;
+  color?: string | null;
+  introduced: boolean;
+  expiresAt?: string | null;
+}
+
+export interface PeerStatus {
+  online: boolean;
+  lastSeenAt: string | null;
+  hasOpenConversation: boolean;
+  conversationId: number | null;
+  turnHolderId: number | null;
+}
+
+export interface PeerSendResult {
+  status: 'sent' | 'requires_introduction';
+  sideThreadChatId: number | null;
+  messageId: number | null;
+  conversationId: number | null;
+  turnState: 'expecting_reply' | 'more_coming' | 'final' | null;
+  reply?: { id: number; text: string } | null;
+}
+
+/** GET /api/v1/peers — discovery. Returns the user's other assistants
+ *  with an `introduced` flag indicating whether the user has enabled
+ *  this caller→target direction in the BGOS Agent Permissions matrix.
+ *
+ *  When the flag is false, `sendToPeer` returns `requires_introduction`
+ *  (HTTP 200) so the workflow can degrade gracefully rather than 4xx. */
+export async function listPeers(
+  this: IExecuteFunctions,
+  options: BgosApiOptions,
+  callerAssistantId: number,
+): Promise<PeerEntry[]> {
+  const url = `${options.baseUrl.replace(/\/$/, '')}/api/v1/peers`;
+  const result = await this.helpers.httpRequest({
+    method: 'GET',
+    url,
+    headers: buildPeerHeaders(options.apiKey, callerAssistantId),
+    json: true,
+  });
+  if (Array.isArray(result)) return result as PeerEntry[];
+  if (
+    result &&
+    typeof result === 'object' &&
+    Array.isArray((result as { peers?: unknown }).peers)
+  ) {
+    return (result as { peers: PeerEntry[] }).peers;
+  }
+  return [];
+}
+
+/** GET /api/v1/peers/:peerAssistantId/status — presence + open conversation. */
+export async function peerStatus(
+  this: IExecuteFunctions,
+  options: BgosApiOptions,
+  callerAssistantId: number,
+  peerAssistantId: number,
+): Promise<PeerStatus> {
+  const url = `${options.baseUrl.replace(/\/$/, '')}/api/v1/peers/${peerAssistantId}/status`;
+  return this.helpers.httpRequest({
+    method: 'GET',
+    url,
+    headers: buildPeerHeaders(options.apiKey, callerAssistantId),
+    json: true,
+  }) as Promise<PeerStatus>;
+}
+
+/** POST /api/v1/peers/:targetAssistantId/send — send a message to peer.
+ *
+ *  Idempotency: do NOT retry on 504 — message is already saved server-side.
+ *  Either drop `waitForReply` (cap is 85s anyway) and poll the side-thread
+ *  later, or accept the timeout. */
+export async function sendToPeer(
+  this: IExecuteFunctions,
+  options: BgosApiOptions,
+  input: {
+    callerAssistantId: number;
+    targetAssistantId: number;
+    text: string;
+    parentMessageId: number;
+    waitForReply?: boolean;
+    timeoutSeconds?: number;
+    turnState?: 'expecting_reply' | 'more_coming' | 'final';
+  },
+): Promise<PeerSendResult> {
+  const url = `${options.baseUrl.replace(/\/$/, '')}/api/v1/peers/${input.targetAssistantId}/send`;
+  const body: Record<string, unknown> = {
+    text: input.text,
+    parentMessageId: input.parentMessageId,
+    waitForReply: input.waitForReply ?? false,
+  };
+  if (input.timeoutSeconds !== undefined) body.timeoutSeconds = input.timeoutSeconds;
+  if (input.turnState !== undefined) body.turnState = input.turnState;
+  return this.helpers.httpRequest({
+    method: 'POST',
+    url,
+    headers: buildPeerHeaders(options.apiKey, input.callerAssistantId),
+    body,
+    json: true,
+  }) as Promise<PeerSendResult>;
+}
+
+/** POST /api/v1/peers/conversations/close — close active conversation
+ *  between caller and peer. Optional `summary` becomes the
+ *  collapsed-state caption on the SideConversationCard. */
+export async function completePeerThread(
+  this: IExecuteFunctions,
+  options: BgosApiOptions,
+  input: {
+    callerAssistantId: number;
+    peerAssistantId: number;
+    summary?: string;
+  },
+): Promise<{ closed: boolean; conversationId: number | null }> {
+  const url = `${options.baseUrl.replace(/\/$/, '')}/api/v1/peers/conversations/close`;
+  const body: Record<string, unknown> = { peerAssistantId: input.peerAssistantId };
+  if (input.summary && input.summary.trim().length > 0) {
+    body.summary = input.summary.trim();
+  }
+  return this.helpers.httpRequest({
+    method: 'POST',
+    url,
+    headers: buildPeerHeaders(options.apiKey, input.callerAssistantId),
+    body,
+    json: true,
+  }) as Promise<{ closed: boolean; conversationId: number | null }>;
+}
+
+/** POST /api/v1/peers/threads/:parentMessageId/complete — flip the
+ *  SideConversationCard to completed-collapsed with a one-line summary. */
+export async function completeSideThread(
+  this: IExecuteFunctions,
+  options: BgosApiOptions,
+  input: {
+    callerAssistantId: number;
+    parentMessageId: number;
+    summary: string;
+  },
+): Promise<{ ok: boolean }> {
+  const url = `${options.baseUrl.replace(/\/$/, '')}/api/v1/peers/threads/${input.parentMessageId}/complete`;
+  return this.helpers.httpRequest({
+    method: 'POST',
+    url,
+    headers: buildPeerHeaders(options.apiKey, input.callerAssistantId),
+    body: { summary: input.summary },
+    json: true,
+  }) as Promise<{ ok: boolean }>;
 }
