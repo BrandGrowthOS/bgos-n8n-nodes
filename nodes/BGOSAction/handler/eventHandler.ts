@@ -12,6 +12,10 @@ import {
   getUploadUrl,
   uploadBinaryToS3,
   saveFileMeta,
+  listPeers,
+  peerStatus,
+  sendToPeer,
+  completePeerThread,
 } from '../techWebhook';
 
 function getApiOptions(nodeParams: { apiBaseUrl?: string; apiKey?: string }): { baseUrl: string; apiKey?: string } {
@@ -53,6 +57,16 @@ type NodeParams = {
   optionId?: string;
   callbackSuccess?: boolean;
   callbackError?: string;
+  // Peer Agent (cross-channel a2a)
+  callerAssistantId?: string;
+  targetAssistantId?: string;
+  parentMessageId?: string;
+  peerMessageText?: string;
+  waitForReply?: boolean;
+  peerTimeoutSeconds?: number;
+  peerTurnState?: string;
+  peerAssistantId?: string;
+  peerSummary?: string;
   [key: string]: unknown;
 };
 
@@ -282,7 +296,118 @@ export async function handleEventByType(
       });
     }
 
+    // ── Peer Agent (cross-channel a2a, see capabilities §11) ────────────────
+
+    case 'listPeers': {
+      const apiOptions = getApiOptions(nodeParams);
+      const callerAssistantId = resolveCallerAssistantId(nodeParams, eventData);
+      return await listPeers.call(this, apiOptions, callerAssistantId);
+    }
+
+    case 'peerStatus': {
+      const apiOptions = getApiOptions(nodeParams);
+      const callerAssistantId = resolveCallerAssistantId(nodeParams, eventData);
+      const peerId = Number(
+        nodeParams.peerAssistantId ||
+          eventData.peer_assistant_id ||
+          eventData.peerAssistantId ||
+          0,
+      );
+      if (!peerId) {
+        throw new Error(
+          'Peer Assistant ID is required for Peer Status. Set the field or include peerAssistantId in input data.',
+        );
+      }
+      return await peerStatus.call(this, apiOptions, callerAssistantId, peerId);
+    }
+
+    case 'sendToPeer': {
+      const apiOptions = getApiOptions(nodeParams);
+      const callerAssistantId = resolveCallerAssistantId(nodeParams, eventData);
+      const targetAssistantId = Number(
+        nodeParams.targetAssistantId ||
+          eventData.target_assistant_id ||
+          eventData.targetAssistantId ||
+          0,
+      );
+      const parentMessageId = Number(
+        nodeParams.parentMessageId ||
+          eventData.parent_message_id ||
+          eventData.parentMessageId ||
+          0,
+      );
+      const text = (
+        nodeParams.peerMessageText ||
+        (eventData.text as string | undefined) ||
+        ''
+      ).toString();
+      if (!targetAssistantId || !parentMessageId || !text) {
+        throw new Error(
+          'Send to Peer requires Target Assistant ID, Parent Message ID, and Text.',
+        );
+      }
+      return await sendToPeer.call(this, apiOptions, {
+        callerAssistantId,
+        targetAssistantId,
+        text,
+        parentMessageId,
+        waitForReply: nodeParams.waitForReply === true,
+        timeoutSeconds: nodeParams.peerTimeoutSeconds,
+        turnState: nodeParams.peerTurnState as
+          | 'expecting_reply'
+          | 'more_coming'
+          | 'final'
+          | undefined,
+      });
+    }
+
+    case 'completePeerThread': {
+      const apiOptions = getApiOptions(nodeParams);
+      const callerAssistantId = resolveCallerAssistantId(nodeParams, eventData);
+      const peerId = Number(
+        nodeParams.peerAssistantId ||
+          eventData.peer_assistant_id ||
+          eventData.peerAssistantId ||
+          0,
+      );
+      if (!peerId) {
+        throw new Error(
+          'Peer Assistant ID is required for Complete Peer Thread.',
+        );
+      }
+      return await completePeerThread.call(this, apiOptions, {
+        callerAssistantId,
+        peerAssistantId: peerId,
+        summary: nodeParams.peerSummary,
+      });
+    }
+
     default:
       throw new Error(`Unsupported operation: ${operation}`);
   }
+}
+
+/** Resolve the caller assistant id from node params or fall back to
+ *  common input-data shapes. The peer endpoints REQUIRE this header. */
+function resolveCallerAssistantId(
+  nodeParams: NodeParams,
+  eventData: Record<string, unknown>,
+): number {
+  const raw =
+    nodeParams.callerAssistantId ||
+    (eventData.caller_assistant_id as string | undefined) ||
+    (eventData.callerAssistantId as string | undefined) ||
+    (eventData.assistant_id as string | undefined) ||
+    (eventData.assistantId as string | undefined) ||
+    ((eventData.assistant as Record<string, unknown> | undefined)?.id as
+      | string
+      | number
+      | undefined);
+  const n = Number(raw);
+  if (!n || Number.isNaN(n)) {
+    throw new Error(
+      'Caller Assistant ID is required for Peer Agent operations. Set the "Caller Assistant ID" field or include assistantId / caller_assistant_id in input data. The backend uses this to enforce the Agent Permissions matrix.',
+    );
+  }
+  return n;
 }
